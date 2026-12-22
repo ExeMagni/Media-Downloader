@@ -5,3 +5,9 @@ build/
 dist/
 downloads/
 MediaDownloader.spec
+__pycache__/
+.venv/
+.codegraph/
+.pytest_cache/
+*.mp4
+*.mp3

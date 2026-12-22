@@ -166,27 +166,3 @@ class MediaManager:
         song = Song(title, artist, youtube_url,
                     youtube_url, result_id=result_id, source=source)
         self.add_song(song)
-
-    def fetch_spotify_metadata(self, spotify_api, query):
-        results = []
-        search_results = spotify_api.search(q=query, type='track', limit=5)
-        for item in search_results['tracks']['items']:
-            title = item['name']
-            artist = item['artists'][0]['name']
-            url = item['external_urls']['spotify']
-            result_id = item.get('id')
-            # Obtener la imagen del álbum
-            cover_url = item['album']['images'][0]['url'] if item['album']['images'] else None
-            song = Song(title, artist, url, result_id=result_id,
-                        source='Spotify', cover_url=cover_url)
-            self.add_song(song)
-            results.append({
-                'type': 'song',
-                'title': title,
-                'artist': artist,
-                'url': url,
-                'cover_url': cover_url,
-                'result_id': result_id,
-                'source': 'Spotify'
-            })
-        return results

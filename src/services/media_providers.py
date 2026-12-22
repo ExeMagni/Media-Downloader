@@ -1,6 +1,18 @@
+import os
+import shutil
+import requests
 import yt_dlp
+from yt_dlp.utils import DownloadCancelled
 import spotipy
-from spotipy.oauth2 import SpotifyClientCredentials
+from spotipy.oauth2 import SpotifyClientCredentials, SpotifyOauthError
+
+FFMPEG_MISSING_MESSAGE = (
+    "FFmpeg no encontrado en el PATH. La conversión a MP3 y la unión de "
+    "video+audio requieren FFmpeg (https://ffmpeg.org/download.html).")
+
+
+def ffmpeg_available():
+    return shutil.which("ffmpeg") is not None
 
 
 class YtdlpLogger:
@@ -43,6 +55,31 @@ class SpotifyProvider:
             client_secret=client_secret,
         )
         return spotipy.Spotify(client_credentials_manager=credentials)
+
+    @staticmethod
+    def search_tracks(spotify_api, query, limit=5):
+        """Busca tracks en Spotify. Devuelve [] ante errores de red/auth."""
+        try:
+            search_results = spotify_api.search(q=query, type='track', limit=limit)
+        except (spotipy.SpotifyException, SpotifyOauthError, requests.RequestException) as e:
+            print(f"[WARNING] Búsqueda en Spotify falló: {e}")
+            return []
+        results = []
+        for item in (search_results or {}).get('tracks', {}).get('items', []):
+            if not item or not item.get('name'):
+                continue
+            artists = item.get('artists') or []
+            images = (item.get('album') or {}).get('images') or []
+            results.append({
+                'type': 'song',
+                'title': item['name'],
+                'artist': artists[0].get('name', '') if artists else '',
+                'url': (item.get('external_urls') or {}).get('spotify', ''),
+                'cover_url': images[0].get('url') if images else None,
+                'result_id': item.get('id'),
+                'source': 'Spotify',
+            })
+        return results
 
 
 class YouTubeProvider:
@@ -114,6 +151,8 @@ class YouTubeProvider:
                     f"Descarga completada con perfil: {label}",
                 )
                 return
+            except DownloadCancelled:
+                raise
             except Exception as exc:
                 last_error = exc
                 self._emit_log(
@@ -231,15 +270,24 @@ class YouTubeProvider:
         return None
 
     def download_audio(self, url, save_path, progress_hook, log_hook=None):
+        if not ffmpeg_available():
+            self._emit_log(log_hook, "ERROR", FFMPEG_MISSING_MESSAGE)
+            raise RuntimeError(FFMPEG_MISSING_MESSAGE)
         ydl_opts = {
             "format": "bestaudio/best",
-            "outtmpl": f"{save_path}/%(title)s.%(ext)s",
+            "outtmpl": os.path.join(save_path, "%(title)s.%(ext)s"),
             "progress_hooks": [progress_hook],
-            "postprocessors": [{
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": "192",
-            }],
+            "writethumbnail": True,
+            "postprocessors": [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "mp3",
+                    "preferredquality": "192",
+                },
+                # Tags ID3 (título/artista) y carátula embebida.
+                {"key": "FFmpegMetadata"},
+                {"key": "EmbedThumbnail"},
+            ],
             "quiet": True,
             "noplaylist": True,
             **self._common_options(),
@@ -250,10 +298,12 @@ class YouTubeProvider:
             url=url, base_opts=ydl_opts, log_hook=log_hook)
 
     def download_video(self, url, save_path, progress_hook, log_hook=None):
+        if not ffmpeg_available():
+            self._emit_log(log_hook, "WARNING", FFMPEG_MISSING_MESSAGE)
         ydl_opts = {
             # Prefer direct HTTP formats first, then fallback to generic best.
             "format": "bestvideo[protocol^=http]+bestaudio[protocol^=http]/bestvideo+bestaudio/best",
-            "outtmpl": f"{save_path}/%(title)s.%(ext)s",
+            "outtmpl": os.path.join(save_path, "%(title)s.%(ext)s"),
             "progress_hooks": [progress_hook],
             "quiet": True,
             "noplaylist": True,

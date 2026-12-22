@@ -1,66 +1,68 @@
 # Media Downloader
 
-Esta aplicación permite buscar y descargar música y videos desde YouTube y Spotify, usando una interfaz gráfica amigable en Tkinter. Puedes buscar por nombre de canción, artista, o directamente por URL de YouTube/Spotify.
+Aplicación de escritorio (PySide6/Qt) para buscar y descargar música (MP3) y videos (MP4) desde YouTube, con búsqueda opcional de metadatos en Spotify. Acepta nombre de canción, artista, URL de video o URL de playlist de YouTube.
 
 ## Estructura del Proyecto
 
 ```
 Media-Downloader
-├── MediaDownloader.py         # Script principal para ejecutar la aplicación
-├── requirements.txt           # Dependencias necesarias
-├── README.md                  # Documentación del proyecto
-├── .gitignore                 # Exclusiones de git
+├── MediaDownloader.py              # Punto de entrada (QApplication + wiring MVC)
+├── requirements.txt
+├── config/
+│   └── app_config.json             # Preferencias (filtros, carpeta de descarga)
 ├── secret/
-│   └── spotify_secrets.txt    # Claves de la API de Spotify (no versionado)
+│   └── spotify_secrets.txt         # Client ID / Secret de Spotify (no versionado)
 ├── src/
-│   ├── controller.py          # Lógica de negocio y descargas
-│   ├── model.py               # Estructuras de datos y gestión de canciones
-│   ├── view.py                # Interfaz gráfica (Tkinter)
-│   ├── utils/
-│   │   └── search.py          # Funciones utilitarias de búsqueda
-│   └── types/
-│       └── index.py           # Definiciones de tipos
-└── pruebas/                   # Archivos de prueba (no necesarios para ejecución)
+│   ├── controller.py               # Orquesta búsqueda, cola y descargas paralelas
+│   ├── model.py                    # Entidades Song + repositorio en memoria (MediaManager)
+│   ├── view_pyside.py              # Interfaz Qt y workers en QThread
+│   ├── services/
+│   │   ├── media_providers.py      # yt-dlp (YouTube) y spotipy (Spotify)
+│   │   ├── search_use_cases.py     # Búsqueda, deduplicación y caché
+│   │   ├── download_use_cases.py   # Resolución de URL y descarga
+│   │   ├── application_state.py    # Cola de descarga y caché LRU/TTL
+│   │   └── config_service.py       # Persistencia de configuración y claves
+│   └── types/index.py              # TypedDicts de resultados y cola
+└── tests/                          # Tests pytest (sin red)
 ```
 
 ## Características
 
-- Buscar canciones por nombre, artista o URL (YouTube/Spotify)
-- Descargar canciones en formato MP3 o videos en MP4
-- Descarga múltiple en paralelo con barra de progreso
-- Obtención de metadatos y portadas desde Spotify y YouTube
-- Interfaz gráfica intuitiva en español
+- Búsqueda por texto, URL de video o playlist de YouTube; Spotify opcional
+- Descarga MP3 (con tags ID3 y carátula embebida) o MP4
+- Descargas paralelas (máx. 5) con progreso por archivo y cancelación al cerrar
+- Carpeta de descarga predeterminada recordada entre sesiones
+- Actualización de yt-dlp desde la app (solo en modo script)
+
+## Requisitos
+
+- Python 3.10+
+- **FFmpeg en el PATH** — necesario para MP3 y para unir video+audio en MP4
 
 ## Instalación
 
-1. Clona el repositorio:
-
-   ```
-   git clone <repository-url>
-   cd Media-Downloader
-   ```
-
-2. Instala las dependencias:
-   ```
-   pip install -r requirements.txt
-   ```
+```
+git clone <repository-url>
+cd Media-Downloader
+pip install -r requirements.txt
+```
 
 ## Uso
 
-1. Ejecuta la aplicación principal:
+```
+python MediaDownloader.py
+```
 
-   ```
-   python MediaDownloader.py
-   ```
+1. La ventana abre directamente. Spotify está desactivado por defecto; al marcar el filtro **Spotify** se piden las claves si no existen en `secret/spotify_secrets.txt`.
+2. Busque, agregue resultados a la cola y pulse **Descargar**. La primera vez se pide la carpeta; luego se reutiliza (cambiable con **Carpeta de descarga…**).
 
-2. Al iniciar, se solicitarán las claves de la API de Spotify si no existen en `secret/spotify_secrets.txt`. Puedes omitirlas, pero no tendrás metadatos avanzados de Spotify.
+## Tests
 
-3. Usa la interfaz para buscar canciones/videos, agregarlos a la lista de descarga y descargarlos en la carpeta que elijas.
-
-## Contribuir
-
-¡Las contribuciones son bienvenidas! Abre un issue o envía un pull request para mejoras o correcciones.
+```
+pip install pytest
+pytest
+```
 
 ## Licencia
 
-Este proyecto está bajo la licencia MIT. Consulta el archivo LICENSE para
+MIT.

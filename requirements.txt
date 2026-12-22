@@ -1,9 +1,5 @@
 requests
-pytube
 spotipy
-beautifulsoup4
-lxml
 yt-dlp
 PySide6
 Pillow
-streamlink

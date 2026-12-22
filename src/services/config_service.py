@@ -5,15 +5,18 @@ from pathlib import Path
 
 class ConfigService:
     DEFAULT_CONFIG_FILE = "config/app_config.json"
+    DEFAULT_SECRETS_FILE = "secret/spotify_secrets.txt"
 
     DEFAULT_SETTINGS = {
         "enable_youtube": True,
         "enable_spotify": False,
         "enable_cover": False,
+        "default_download_path": "",
     }
 
-    def __init__(self, config_file: str = None):
+    def __init__(self, config_file: str = None, secrets_file: str = None):
         self.config_file = config_file or self.DEFAULT_CONFIG_FILE
+        self.secrets_file = secrets_file or self.DEFAULT_SECRETS_FILE
         self._settings = dict(self.DEFAULT_SETTINGS)
         self._load()
 
@@ -61,3 +64,19 @@ class ConfigService:
         """Restaura los valores por defecto."""
         self._settings = dict(self.DEFAULT_SETTINGS)
         self._save()
+
+    def load_spotify_credentials(self):
+        """Devuelve (client_id, client_secret) o (None, None) si no hay claves."""
+        try:
+            with open(self.secrets_file, "r") as f:
+                lines = [line.strip() for line in f.read().splitlines()]
+            if len(lines) >= 2 and lines[0] and lines[1]:
+                return lines[0], lines[1]
+        except OSError:
+            pass
+        return None, None
+
+    def save_spotify_credentials(self, client_id: str, client_secret: str):
+        os.makedirs(os.path.dirname(self.secrets_file) or ".", exist_ok=True)
+        with open(self.secrets_file, "w") as f:
+            f.write(f"{client_id}\n{client_secret}")
