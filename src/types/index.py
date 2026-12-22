@@ -1,19 +1,27 @@
-# filepath: music-video-downloader/src/types/index.py
-from typing import TypedDict, Union, List
+# Contratos de los dicts que circulan entre servicios, controller y vista.
+from typing import List, Optional, TypedDict
 
-class Song(TypedDict):
+
+class SearchResult(TypedDict, total=False):
+    """Resultado de búsqueda (model.search, providers, search_use_cases)."""
+    type: str
     title: str
     artist: str
     url: str
+    youtube_url: str
+    result_id: Optional[str]
+    source: str  # 'YouTube' | 'Spotify' | 'Local'
+    cover_url: Optional[str]
 
-class Video(TypedDict):
+
+class QueueItem(TypedDict):
+    """Elemento de la cola de descarga (controller._build_display_item)."""
+    artist: str
     title: str
-    director: str
-    url: str
+    format: str  # 'mp3' | 'mp4'
+    display: str
+    youtube_url: str
+    result_id: Optional[str]
 
-SearchResult = Union[Song, Video]
 
-class SearchResults(TypedDict):
-    results: List[SearchResult]
-    total_results: int
-    query: str
+SearchResults = List[SearchResult]

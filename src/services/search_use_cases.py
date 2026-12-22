@@ -1,11 +1,24 @@
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from src.model import Song
 
 
 class SearchUseCaseService:
-    def __init__(self, model, state_service, youtube_provider):
+    def __init__(self, model, state_service, youtube_provider, spotify_provider=None):
         self._model = model
         self._state_service = state_service
         self._youtube_provider = youtube_provider
+        self._spotify_provider = spotify_provider
+
+    def _fetch_spotify(self, spotify_api, query):
+        """Consulta Spotify vía provider y registra los resultados en el modelo."""
+        if not self._spotify_provider:
+            return []
+        results = self._spotify_provider.search_tracks(spotify_api, query)
+        for r in results:
+            self._model.add_song(Song(r['title'], r['artist'], r['url'],
+                                      result_id=r['result_id'], source='Spotify',
+                                      cover_url=r['cover_url']))
+        return results
 
     @staticmethod
     def _is_youtube_playlist_url(query: str):
@@ -103,8 +116,7 @@ class SearchUseCaseService:
             return results
 
         if enable_spotify and spotify_api:
-            spotify_results = self._model.fetch_spotify_metadata(
-                spotify_api, query)
+            spotify_results = self._fetch_spotify(spotify_api, query)
             results = self._merge_unique(results, spotify_results)
 
         youtube_results = cached_youtube_results if enable_youtube else []
@@ -139,8 +151,7 @@ class SearchUseCaseService:
 
         if enable_spotify and spotify_api:
             spotify_query = f"{artist} {title}"
-            spotify_results = self._model.fetch_spotify_metadata(
-                spotify_api, spotify_query)
+            spotify_results = self._fetch_spotify(spotify_api, spotify_query)
             results = self._merge_unique(results, spotify_results)
             self._state_service.set_cached_search(
                 cache_key, spotify_results)

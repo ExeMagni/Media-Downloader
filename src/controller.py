@@ -2,11 +2,13 @@ import threading
 import concurrent.futures
 import os
 from uuid import uuid4
-from src.services.media_providers import SpotifyProvider, YouTubeProvider
+from src.services.media_providers import SpotifyProvider, YouTubeProvider, DownloadCancelled
 from src.services.application_state import ApplicationStateService
 from src.services.download_use_cases import DownloadUseCaseService
 from src.services.search_use_cases import SearchUseCaseService
 from src.services.config_service import ConfigService
+
+CANCEL_MESSAGE = "Descarga cancelada por el usuario o cierre de la aplicación."
 
 # Default max workers: scale with CPU but bounded
 DEFAULT_MAX_WORKERS = min(32, max(4, (os.cpu_count() or 1) * 5))
@@ -41,18 +43,42 @@ class MusicDownloaderController:
             model=self.model,
             state_service=self._state_service,
             youtube_provider=self._youtube_provider,
+            spotify_provider=self._spotify_provider,
         )
         self._cancel_requested = False
+        self._client_id = client_id
+        self._client_secret = client_secret
 
         # Only authenticate Spotify if enabled and credentials provided
-        if self.enable_spotify and client_id and client_secret:
-            self.authenticate_spotify(client_id, client_secret)
+        self._ensure_spotify_api()
 
     def authenticate_spotify(self, client_id, client_secret):
         self.spotify_api = self._spotify_provider.authenticate(
             client_id=client_id,
             client_secret=client_secret,
         )
+
+    def _ensure_spotify_api(self):
+        """Autentica Spotify de forma perezosa cuando está habilitado y hay claves."""
+        if self.spotify_api is None and self.enable_spotify and self.has_spotify_credentials():
+            self.authenticate_spotify(self._client_id, self._client_secret)
+
+    def has_spotify_credentials(self):
+        return bool(self._client_id and self._client_secret)
+
+    def set_spotify_credentials(self, client_id, client_secret):
+        self._config_service.save_spotify_credentials(client_id, client_secret)
+        self._client_id = client_id
+        self._client_secret = client_secret
+        self.spotify_api = None
+        self._ensure_spotify_api()
+
+    def get_default_download_path(self):
+        path = self._config_service.get("default_download_path") or ""
+        return path if path and os.path.isdir(path) else ""
+
+    def set_default_download_path(self, path):
+        self._config_service.set("default_download_path", path or "")
 
     @staticmethod
     def _normalize_format(format_selected: str):
@@ -246,6 +272,7 @@ class MusicDownloaderController:
         self._cancel_requested = True
 
     def search(self, query):
+        self._ensure_spotify_api()
         return self._search_use_cases.search(
             query=query,
             enable_spotify=self.enable_spotify,
@@ -255,6 +282,7 @@ class MusicDownloaderController:
         )
 
     def search_by_artist_title(self, artist, title):
+        self._ensure_spotify_api()
         return self._search_use_cases.search_by_artist_title(
             artist=artist,
             title=title,
@@ -332,8 +360,7 @@ class MusicDownloaderController:
 
             def _task(idx, song):
                 if self._cancel_requested:
-                    raise RuntimeError(
-                        "Descarga cancelada por el usuario o cierre de la aplicación.")
+                    raise DownloadCancelled(CANCEL_MESSAGE)
                 # Notify per-file start if hook provided
                 if per_file_hook:
                     try:
@@ -351,6 +378,9 @@ class MusicDownloaderController:
 
                 # Create a per-task progress wrapper that informs the caller which index is reporting.
                 def _task_progress(info):
+                    # yt-dlp propaga excepciones del hook: aborta el stream en curso.
+                    if self._cancel_requested:
+                        raise DownloadCancelled(CANCEL_MESSAGE)
                     try:
                         if per_file_progress_hook:
                             try:
@@ -377,7 +407,11 @@ class MusicDownloaderController:
                             youtube_url=song.get("youtube_url"),
                             result_id=song.get("result_id"),
                         )
+                    except DownloadCancelled:
+                        raise
                     except Exception as e:
+                        if self._cancel_requested:
+                            raise DownloadCancelled(CANCEL_MESSAGE) from e
                         if attempt < max_retries - 1:
                             try:
                                 _task_progress({"status": "retrying"})

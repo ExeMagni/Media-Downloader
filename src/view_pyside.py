@@ -134,6 +134,15 @@ class UpdateWorker(QtCore.QObject):
     @QtCore.Slot()
     def run(self):
         try:
+            if getattr(sys, "frozen", False):
+                # En el .exe de PyInstaller sys.executable es la propia app:
+                # pip no existe y yt-dlp viene empaquetado.
+                import yt_dlp
+                self.finished.emit(
+                    False,
+                    f"Versión empaquetada: yt-dlp {yt_dlp.version.__version__}. "
+                    "Para actualizarla, descargue una nueva versión de la aplicación.")
+                return
             self.log.emit("[UPDATE] Iniciando actualización de yt-dlp...")
             cmd = [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"]
             kwargs = {}
@@ -164,11 +173,10 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
 
         # Aplicar estilo oscuro moderno (basado en Catppuccin Mocha)
         self.setStyleSheet("""
-            QMainWindow {
+            QMainWindow, #CentralWidget {
                 background-color: #1e1e2e;
             }
             QWidget {
-                background-color: #1e1e2e;
                 color: #cdd6f4;
                 font-family: 'Segoe UI', sans-serif;
                 font-size: 13px;
@@ -217,12 +225,14 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
             }
             QListWidget {
                 background-color: #181825;
+                color: #cdd6f4;
                 border: 1px solid #45475a;
                 border-radius: 8px;
                 padding: 4px;
                 outline: none;
             }
             QListWidget::item {
+                color: #cdd6f4;
                 padding: 8px;
                 border-bottom: 1px solid #313244;
                 border-radius: 4px;
@@ -230,6 +240,7 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
             QListWidget::item:selected {
                 background-color: #313244;
                 border: 1px solid #89b4fa;
+                color: #cdd6f4;
             }
             QProgressBar {
                 border: 1px solid #45475a;
@@ -267,14 +278,35 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
             }
             QCheckBox, QRadioButton {
                 spacing: 8px;
+                color: #cdd6f4;
+                background-color: transparent;
             }
-            QCheckBox::indicator, QRadioButton::indicator {
-                width: 18px;
-                height: 18px;
+            QCheckBox::indicator {
+                width: 16px;
+                height: 16px;
+                background-color: #313244;
+                border: 1px solid #45475a;
+                border-radius: 4px;
+            }
+            QCheckBox::indicator:checked {
+                background-color: #a6e3a1;
+                border: 1px solid #a6e3a1;
+            }
+            QRadioButton::indicator {
+                width: 16px;
+                height: 16px;
+                background-color: #313244;
+                border: 1px solid #45475a;
+                border-radius: 8px;
+            }
+            QRadioButton::indicator:checked {
+                background-color: #a6e3a1;
+                border: 4px solid #313244;
             }
         """)
 
         central = QtWidgets.QWidget()
+        central.setObjectName("CentralWidget")
         self.setCentralWidget(central)
         layout = QtWidgets.QVBoxLayout(central)
         layout.setSpacing(15)
@@ -320,6 +352,8 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
             self.controller.is_spotify_search_enabled())
         self.spotify_search_checkbox.setToolTip(
             "Incluye resultados de Spotify en la búsqueda")
+        self.spotify_search_checkbox.toggled.connect(
+            self._on_spotify_toggled)
         self.spotify_search_checkbox.stateChanged.connect(
             self._on_search_preferences_changed)
 
@@ -505,10 +539,20 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
             "Actualiza yt-dlp para solucionar problemas de descarga")
         self.update_button.clicked.connect(self.update_ytdlp)
 
+        self.folder_button = QtWidgets.QPushButton("Carpeta de descarga…")
+        self.folder_button.setCursor(QtCore.Qt.PointingHandCursor)
+        self.folder_button.setStyleSheet(
+            "background-color: transparent; color: #a6adc8; font-size: 11px; text-decoration: underline; padding: 0;")
+        self.folder_button.setToolTip(
+            self.controller.get_default_download_path() or "Sin carpeta predeterminada")
+        self.folder_button.clicked.connect(self.choose_download_folder)
+
         tools_layout.addWidget(self.cache_size_label)
         tools_layout.addSpacing(15)
         tools_layout.addWidget(self.clear_cache_button)
         tools_layout.addStretch()
+        tools_layout.addWidget(self.folder_button)
+        tools_layout.addSpacing(15)
         tools_layout.addWidget(self.update_button)
         bottom_panel.addLayout(tools_layout)
 
@@ -618,6 +662,21 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
             return
 
         self.show_cover(cover_url)
+
+    def _on_spotify_toggled(self, checked):
+        """Pide claves de Spotify al activarlo si aún no hay (no bloquea el arranque)."""
+        if not checked or self.controller.has_spotify_credentials():
+            return
+        client_id, ok1 = QtWidgets.QInputDialog.getText(
+            self, "Spotify API", "Client ID:")
+        client_secret, ok2 = (QtWidgets.QInputDialog.getText(
+            self, "Spotify API", "Client Secret:") if ok1 and client_id else ("", False))
+        if ok1 and ok2 and client_id.strip() and client_secret.strip():
+            self.controller.set_spotify_credentials(
+                client_id.strip(), client_secret.strip())
+            return
+        # Sin claves: se revierte el check (dispara stateChanged y persiste False).
+        self.spotify_search_checkbox.setChecked(False)
 
     def _on_search_preferences_changed(self):
         """Guarda preferencias de búsqueda cuando cambian los checkboxes."""
@@ -788,7 +847,7 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         h.setContentsMargins(4, 4, 4, 4)
 
         lbl = QtWidgets.QLabel(display)
-        lbl.setStyleSheet("color: #cdd6f4;")
+        lbl.setStyleSheet("color: #cdd6f4; background-color: transparent;")
 
         bar = QtWidgets.QProgressBar()
         bar.setRange(0, 100)
@@ -878,13 +937,11 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.information(
                 self, "Info", "No hay canciones para descargar.")
             return
-        dlg = QtWidgets.QFileDialog(self)
-        dlg.setFileMode(QtWidgets.QFileDialog.Directory)
-        if dlg.exec() == QtWidgets.QFileDialog.Accepted:
-            save_path = dlg.selectedFiles()[0]
-        else:
+        save_path = self.controller.get_default_download_path() or self.choose_download_folder()
+        if not save_path:
             return
 
+        self._set_queue_controls_enabled(False)
         self.download_worker = DownloadWorker(
             self.controller, self.controller.get_download_queue_snapshot(), save_path)
         self.download_thread_qt = QtCore.QThread()
@@ -899,6 +956,7 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         self.download_worker.download_stats.connect(self.on_download_stats)
         self.download_worker.file_done.connect(self.on_file_done)
         self.download_worker.finished.connect(self.on_finished)
+        self.download_worker.finished.connect(self.download_worker.deleteLater)
         self.download_thread_qt.started.connect(self.download_worker.run)
         self.download_thread_qt.start()
         self._download_failed_count = 0
@@ -908,6 +966,22 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         self.overall_progress_bar.setVisible(True)
         self.overall_progress_bar.setValue(0)
         self.append_log(f"Iniciando descarga en: {save_path}")
+
+    def choose_download_folder(self):
+        """Elige y recuerda la carpeta de descarga. Devuelve '' si se cancela."""
+        path = QtWidgets.QFileDialog.getExistingDirectory(
+            self, "Carpeta de descarga", self.controller.get_default_download_path())
+        if path:
+            self.controller.set_default_download_path(path)
+            self.folder_button.setToolTip(path)
+        return path
+
+    def _set_queue_controls_enabled(self, enabled):
+        # Mutar la cola durante la descarga desfasa los índices de progreso.
+        for button in (self.download_button, self.remove_button,
+                       self.clear_selected_button, self.add_button,
+                       self.select_all_button, self.folder_button):
+            button.setEnabled(enabled)
 
     def on_progress(self, info):
         # Global raw progress hook is no longer used for a single global bar.
@@ -988,10 +1062,11 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         if not success:
             QtWidgets.QMessageBox.warning(
                 self, "Descarga con errores", message)
-        if hasattr(self, 'download_thread_qt') and self.download_thread_qt.isRunning():
+        if self.download_thread_qt is not None and self.download_thread_qt.isRunning():
             self.download_thread_qt.quit()
             self.download_thread_qt.wait()
         self.download_thread_qt = None
+        self._set_queue_controls_enabled(True)
 
     def update_ytdlp(self):
         if hasattr(self, 'update_thread_qt') and self.update_thread_qt is not None and self.update_thread_qt.isRunning():
@@ -1009,8 +1084,6 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         self.update_worker.finished.connect(self.on_update_finished)
         self.update_worker.finished.connect(self.update_thread_qt.quit)
         self.update_worker.finished.connect(self.update_worker.deleteLater)
-        self.update_thread_qt.finished.connect(
-            self.update_thread_qt.deleteLater)
 
         self.update_thread_qt.started.connect(self.update_worker.run)
         self.update_thread_qt.start()
@@ -1031,8 +1104,11 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         self.search_feedback_timer.stop()
         self._stop_search_thread()
         if self.download_thread_qt is not None and self.download_thread_qt.isRunning():
+            # Cancelar primero: el hook de progreso aborta yt-dlp en el próximo tick.
+            self.controller.cancel_all_downloads()
             self.download_thread_qt.quit()
-            self.download_thread_qt.wait()
+            if not self.download_thread_qt.wait(3000):
+                print("[WARNING] La descarga no terminó a tiempo; se cerrará al finalizar.")
         self.download_thread_qt = None
         if hasattr(self, 'update_thread_qt') and self.update_thread_qt is not None and self.update_thread_qt.isRunning():
             self.update_thread_qt.quit()
