@@ -1,10 +1,11 @@
 secret/
+config/
 .cache
 pruebas/
 build/
 dist/
 downloads/
-MediaDownloader.spec
+*.spec
 __pycache__/
 .venv/
 .codegraph/

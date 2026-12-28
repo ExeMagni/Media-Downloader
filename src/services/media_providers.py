@@ -6,6 +6,7 @@ import spotipy
 from spotipy.oauth2 import SpotifyClientCredentials, SpotifyOauthError
 
 from src.runtime import deno_path, ffmpeg_path
+from src.services.direct_download import download_direct, is_direct_mp4
 
 FFMPEG_MISSING_MESSAGE = (
     "FFmpeg no encontrado. La conversión a MP3 y la unión de "
@@ -310,6 +311,11 @@ class YouTubeProvider:
             url=url, base_opts=ydl_opts, log_hook=log_hook)
 
     def download_video(self, url, save_path, progress_hook, log_hook=None):
+        if is_direct_mp4(url):
+            path = download_direct(url, save_path, progress_hook)
+            if path:
+                self._emit_log(log_hook, "INFO", f"Guardado: {path}")
+                return
         if not ffmpeg_available():
             self._emit_log(log_hook, "WARNING", FFMPEG_MISSING_MESSAGE)
         ydl_opts = {

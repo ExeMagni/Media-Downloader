@@ -240,9 +240,6 @@ class MusicDownloaderController:
     def clear_search_cache(self):
         return self._state_service.clear_search_cache()
 
-    def get_search_cache_size(self):
-        return self._state_service.get_search_cache_size()
-
     def get_search_cache_size_bytes(self):
         return self._state_service.get_search_cache_size_bytes()
 
@@ -266,17 +263,6 @@ class MusicDownloaderController:
 
     def is_youtube_search_enabled(self):
         return bool(self.enable_youtube)
-
-    def get_last_results(self):
-        return self._state_service.get_last_results()
-
-    def save_search_preferences(self):
-        """Persiste todas las preferencias de búsqueda actuales."""
-        self._config_service.set_multiple({
-            "enable_spotify": self.enable_spotify,
-            "enable_cover": self.enable_cover,
-            "enable_youtube": self.enable_youtube,
-        })
 
     def load_search_preferences(self):
         """Carga preferencias de búsqueda desde config y actualiza los flags."""

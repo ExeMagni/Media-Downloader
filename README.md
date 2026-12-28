@@ -11,7 +11,7 @@ Media-Downloader
 ├── assets/icon.ico
 ├── scripts/                       # Build portable, zip e instalador
 ├── config/
-│   └── app_config.json             # Preferencias (filtros, carpeta de descarga)
+│   └── app_config.json             # Preferencias (se crea sola, no versionada)
 ├── secret/
 │   └── spotify_secrets.txt         # Client ID / Secret de Spotify (no versionado)
 ├── src/
@@ -22,6 +22,7 @@ Media-Downloader
 │   ├── version.py                  # Versión (título y nombre del zip)
 │   ├── services/
 │   │   ├── media_providers.py      # yt-dlp (YouTube) y spotipy (Spotify)
+│   │   ├── direct_download.py      # Archivos .mp4 enlazados, en partes paralelas
 │   │   ├── search_use_cases.py     # Búsqueda, deduplicación y caché
 │   │   ├── download_use_cases.py   # Resolución de URL y descarga
 │   │   ├── application_state.py    # Cola de descarga y caché LRU/TTL
@@ -34,6 +35,7 @@ Media-Downloader
 
 - Búsqueda por texto, URL de video o playlist de YouTube; Spotify opcional
 - Descarga directa: pegar la URL y Enter, sin buscar
+- Enlaces a un archivo `.mp4`: se bajan en 8 partes paralelas, con reintentos
 - Descarga MP3 (con tags ID3 y carátula embebida) o MP4 (H.264 + AAC, hasta 1080p en YouTube)
 - Descargas paralelas (máx. 5) con progreso por archivo y cancelación al cerrar
 - Carpeta de descarga predeterminada recordada entre sesiones
@@ -86,4 +88,4 @@ pytest
 
 ## Licencia
 
-MIT.
+[MIT](LICENSE).
