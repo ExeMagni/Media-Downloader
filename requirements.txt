@@ -1,5 +1,6 @@
 requests
 spotipy
-yt-dlp
-PySide6
+yt-dlp[default,deno]
+imageio-ffmpeg
+PySide6-Essentials
 Pillow

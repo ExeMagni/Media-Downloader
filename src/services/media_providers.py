@@ -1,18 +1,19 @@
 import os
-import shutil
 import requests
 import yt_dlp
 from yt_dlp.utils import DownloadCancelled
 import spotipy
 from spotipy.oauth2 import SpotifyClientCredentials, SpotifyOauthError
 
+from src.runtime import deno_path, ffmpeg_path
+
 FFMPEG_MISSING_MESSAGE = (
-    "FFmpeg no encontrado en el PATH. La conversión a MP3 y la unión de "
+    "FFmpeg no encontrado. La conversión a MP3 y la unión de "
     "video+audio requieren FFmpeg (https://ffmpeg.org/download.html).")
 
 
 def ffmpeg_available():
-    return shutil.which("ffmpeg") is not None
+    return ffmpeg_path() is not None
 
 
 class YtdlpLogger:
@@ -89,7 +90,9 @@ class YouTubeProvider:
         }
 
     def _common_options(self):
+        deno = deno_path()
         return {
+            **({"js_runtimes": {"deno": {"path": deno}}} if deno else {}),
             "nocheckcertificate": True,
             "geo_bypass": True,
             "http_headers": self._base_headers,
@@ -98,6 +101,11 @@ class YouTubeProvider:
             "retries": 10,
             "fragment_retries": 10,
         }
+
+    @staticmethod
+    def _thumbnail(entry):
+        thumbnails = entry.get("thumbnails") or [{}]
+        return entry.get("thumbnail") or thumbnails[-1].get("url") or ""
 
     @staticmethod
     def _emit_log(log_hook, level, message):
@@ -187,6 +195,8 @@ class YouTubeProvider:
             "quiet": True,
             "skip_download": True,
             "default_search": "auto",
+            # Solo la lista: extraer cada video por completo tarda varios segundos.
+            "extract_flat": True,
             **self._common_options(),
         }
         results = []
@@ -199,7 +209,7 @@ class YouTubeProvider:
                     continue
                 title = entry.get("title") or ""
                 artist = entry.get("uploader") or entry.get("channel") or ""
-                youtube_url = entry.get("webpage_url")
+                youtube_url = entry.get("webpage_url") or entry.get("url")
                 if not youtube_url and entry.get("id"):
                     youtube_url = f"https://www.youtube.com/watch?v={entry['id']}"
                 key = (title.strip().lower(), (artist or "").strip(
@@ -211,7 +221,7 @@ class YouTubeProvider:
                     "title": title,
                     "artist": artist,
                     "youtube_url": youtube_url or "",
-                    "cover_url": entry.get("thumbnail", "") if include_cover else "",
+                    "cover_url": self._thumbnail(entry) if include_cover else "",
                     "source": "YouTube",
                 })
         return results
@@ -254,6 +264,7 @@ class YouTubeProvider:
             "quiet": True,
             "skip_download": True,
             "default_search": "auto",
+            "extract_flat": True,
             **self._common_options(),
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -277,6 +288,7 @@ class YouTubeProvider:
             "format": "bestaudio/best",
             "outtmpl": os.path.join(save_path, "%(title)s.%(ext)s"),
             "progress_hooks": [progress_hook],
+            "ffmpeg_location": ffmpeg_path(),
             "writethumbnail": True,
             "postprocessors": [
                 {
@@ -301,8 +313,15 @@ class YouTubeProvider:
         if not ffmpeg_available():
             self._emit_log(log_hook, "WARNING", FFMPEG_MISSING_MESSAGE)
         ydl_opts = {
-            # Prefer direct HTTP formats first, then fallback to generic best.
-            "format": "bestvideo[protocol^=http]+bestaudio[protocol^=http]/bestvideo+bestaudio/best",
+            "format": "bestvideo+bestaudio/best",
+            # Igual que `yt-dlp -t mp4`: H.264 + AAC, que abre en cualquier reproductor.
+            # YouTube da H.264 hasta 1080p; más resolución solo existe en VP9/AV1.
+            "format_sort": ["vcodec:h264", "lang", "quality", "res", "fps",
+                            "hdr:12", "acodec:aac"],
+            "merge_output_format": "mp4",
+            "postprocessors": [
+                {"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
+            "ffmpeg_location": ffmpeg_path(),
             "outtmpl": os.path.join(save_path, "%(title)s.%(ext)s"),
             "progress_hooks": [progress_hook],
             "quiet": True,

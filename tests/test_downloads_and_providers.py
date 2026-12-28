@@ -115,3 +115,29 @@ def test_spotify_lazy_auth_after_preferences_load(tmp_path):
     ctrl.load_search_preferences()
     ctrl._ensure_spotify_api()
     assert ctrl.spotify_api is not None
+
+
+def test_video_opts_produce_mp4(monkeypatch, tmp_path):
+    captured = {}
+    monkeypatch.setattr(YouTubeProvider, "_download_with_fallbacks",
+                        lambda self, url, base_opts, log_hook=None: captured.update(base_opts))
+    YouTubeProvider().download_video("u", str(tmp_path), lambda i: None)
+    assert captured["merge_output_format"] == "mp4"
+    assert captured["format_sort"][0] == "vcodec:h264"
+
+
+def test_direct_url_queue_and_format_preference(tmp_path):
+    ctrl = _controller(tmp_path)
+    assert ctrl.is_direct_video_url(" https://youtu.be/abc ")
+    assert not ctrl.is_direct_video_url("https://www.youtube.com/playlist?list=x")
+    assert not ctrl.is_direct_video_url("shape of you")
+    assert ctrl.is_youtube_url("https://music.youtube.com/watch?v=a")
+    assert not ctrl.is_youtube_url("https://youtube.com.evil.net/watch?v=a")
+
+    ctrl.add_url_to_download_queue("https://youtu.be/abc", "mp4")
+    item = ctrl.get_download_queue_snapshot()[0]
+    assert (item["youtube_url"], item["format"], item["display"]) == (
+        "https://youtu.be/abc", "mp4", "(MP4) https://youtu.be/abc")
+
+    ctrl.set_preferred_format("mp4")
+    assert _controller(tmp_path).get_preferred_format() == "mp4"

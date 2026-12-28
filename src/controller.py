@@ -80,6 +80,12 @@ class MusicDownloaderController:
     def set_default_download_path(self, path):
         self._config_service.set("default_download_path", path or "")
 
+    def get_preferred_format(self):
+        return self._normalize_format(self._config_service.get("format"))
+
+    def set_preferred_format(self, format_selected: str):
+        self._config_service.set("format", self._normalize_format(format_selected))
+
     @staticmethod
     def _normalize_format(format_selected: str):
         return "mp4" if str(format_selected).lower() == "mp4" else "mp3"
@@ -94,7 +100,7 @@ class MusicDownloaderController:
             "artist": artist,
             "title": title,
             "format": fmt,
-            "display": f"({fmt_label}) {artist} - {title}",
+            "display": f"({fmt_label}) " + " - ".join(p for p in (artist, title) if p),
             "youtube_url": result.get("youtube_url", ""),
             "result_id": result.get("result_id")
         }
@@ -183,6 +189,23 @@ class MusicDownloaderController:
                 pass
 
         queue_item = self._build_display_item(result, format_selected)
+        self._state_service.add_to_download_queue(queue_item)
+        return dict(queue_item)
+
+    def is_direct_video_url(self, text: str):
+        """URL descargable sin buscar (las playlists se eligen desde los resultados)."""
+        text = (text or "").strip()
+        return (self._looks_like_url(text) and " " not in text
+                and not self._search_use_cases._is_youtube_playlist_url(text))
+
+    def is_youtube_url(self, text: str):
+        return self._search_use_cases._is_youtube_url((text or "").strip())
+
+    def add_url_to_download_queue(self, url: str, format_selected: str):
+        """Encola una URL directa; el título real llega con el progreso."""
+        url = url.strip()
+        queue_item = self._build_display_item(
+            {"title": url, "youtube_url": url, "result_id": str(uuid4())}, format_selected)
         self._state_service.add_to_download_queue(queue_item)
         return dict(queue_item)
 

@@ -4,11 +4,7 @@
         {
             "label": "Generar ejecutable",
             "type": "shell",
-            "command": "powershell",
-            "args": [
-                "-Command",
-                "${workspaceFolder}\\env\\media-downloader\\Scripts\\Activate.ps1; pyinstaller --onefile --windowed \"MediaDownloader.py\""
-            ],
+            "command": "${workspaceFolder}\\scripts\\build_portable.bat",
             "presentation": {
                 "reveal": "always"
             },

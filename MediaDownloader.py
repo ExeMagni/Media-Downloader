@@ -1,8 +1,14 @@
+from src import runtime
+
+if runtime.FROZEN:
+    runtime.activate_engine()  # antes de importar yt_dlp
+
 from src.controller import MusicDownloaderController
 from src.model import MediaManager
 from src.services.config_service import ConfigService
 import sys
-from PySide6 import QtWidgets
+from pathlib import Path
+from PySide6 import QtGui, QtWidgets
 
 from src.view_pyside import MusicDownloaderView
 
@@ -11,10 +17,14 @@ from src.view_pyside import MusicDownloaderView
 
 if __name__ == "__main__":
     app = QtWidgets.QApplication(sys.argv)
+    icon_root = Path(__file__).resolve().parent  # en el .exe es _internal
+    app.setWindowIcon(QtGui.QIcon(str(icon_root / "assets" / "icon.ico")))
 
     # Claves de Spotify opcionales: se leen sin bloquear el arranque.
     # Si faltan, la vista las pide al activar el filtro "Spotify".
-    config_service = ConfigService()
+    config_service = ConfigService(
+        str(runtime.DATA_DIR / ConfigService.DEFAULT_CONFIG_FILE),
+        str(runtime.DATA_DIR / ConfigService.DEFAULT_SECRETS_FILE))
     client_id, client_secret = config_service.load_spotify_credentials()
 
     model = MediaManager()

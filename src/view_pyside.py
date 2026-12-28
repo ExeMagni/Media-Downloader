@@ -7,6 +7,9 @@ from PIL import Image
 from PIL.ImageQt import ImageQt
 import time
 
+from src import runtime
+from src.version import VERSION
+
 
 class SearchWorker(QtCore.QObject):
     results = QtCore.Signal(list)
@@ -134,16 +137,13 @@ class UpdateWorker(QtCore.QObject):
     @QtCore.Slot()
     def run(self):
         try:
-            if getattr(sys, "frozen", False):
-                # En el .exe de PyInstaller sys.executable es la propia app:
-                # pip no existe y yt-dlp viene empaquetado.
-                import yt_dlp
-                self.finished.emit(
-                    False,
-                    f"Versión empaquetada: yt-dlp {yt_dlp.version.__version__}. "
-                    "Para actualizarla, descargue una nueva versión de la aplicación.")
-                return
             self.log.emit("[UPDATE] Iniciando actualización de yt-dlp...")
+            if runtime.FROZEN:
+                # En el .exe no hay pip: se descarga aparte y se usa al reabrir.
+                version = runtime.update_engine()
+                self.finished.emit(
+                    True, f"yt-dlp {version} descargado. Reinicie el programa para usarlo.")
+                return
             cmd = [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"]
             kwargs = {}
             # Evitar que se abra una ventana de consola extra en Windows
@@ -167,7 +167,7 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
     def __init__(self, controller):
         super().__init__()
         self.controller = controller
-        self.setWindowTitle("Media Downloader")
+        self.setWindowTitle(f"Media Downloader {VERSION}")
         self.resize(1050, 720)
         self.cover_cache = {}
 
@@ -322,7 +322,7 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
 
         self.search_entry = QtWidgets.QLineEdit()
         self.search_entry.setPlaceholderText(
-            "Buscar término, playlist o URL...")
+            "Pegar URL y Enter para descargar, o buscar...")
         inputs_layout.addWidget(QtWidgets.QLabel("General:"))
         inputs_layout.addWidget(self.search_entry, stretch=2)
 
@@ -375,6 +375,17 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         self.search_button.setCursor(QtCore.Qt.PointingHandCursor)
         self.search_button.clicked.connect(self.search_thread)
         filters_layout.addWidget(self.search_button)
+
+        self.quick_button = QtWidgets.QPushButton("⚡ Descargar URL")
+        self.quick_button.setCursor(QtCore.Qt.PointingHandCursor)
+        self.quick_button.setToolTip(
+            "Descarga la URL de «General» en el formato elegido, sin buscar")
+        self.quick_button.clicked.connect(self.quick_download)
+        filters_layout.addWidget(self.quick_button)
+
+        self.search_entry.returnPressed.connect(self._on_search_entry_return)
+        self.song_entry.returnPressed.connect(self.search_thread)
+        self.artist_entry.returnPressed.connect(self.search_thread)
 
         search_layout.addLayout(filters_layout)
         layout.addWidget(search_group)
@@ -455,7 +466,11 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         self.format_group = QtWidgets.QButtonGroup()
         self.mp3_radio = QtWidgets.QRadioButton("MP3")
         self.mp4_radio = QtWidgets.QRadioButton("MP4")
-        self.mp3_radio.setChecked(True)
+        is_mp4 = self.controller.get_preferred_format() == "mp4"
+        self.mp4_radio.setChecked(is_mp4)
+        self.mp3_radio.setChecked(not is_mp4)
+        self.mp4_radio.toggled.connect(
+            lambda mp4: self.controller.set_preferred_format("mp4" if mp4 else "mp3"))
         self.format_group.addButton(self.mp3_radio)
         self.format_group.addButton(self.mp4_radio)
         queue_header.addWidget(self.mp3_radio)
@@ -544,13 +559,19 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         self.folder_button.setStyleSheet(
             "background-color: transparent; color: #a6adc8; font-size: 11px; text-decoration: underline; padding: 0;")
         self.folder_button.setToolTip(
-            self.controller.get_default_download_path() or "Sin carpeta predeterminada")
+            self._download_path())
         self.folder_button.clicked.connect(self.choose_download_folder)
 
         tools_layout.addWidget(self.cache_size_label)
         tools_layout.addSpacing(15)
         tools_layout.addWidget(self.clear_cache_button)
         tools_layout.addStretch()
+        self.open_folder_button = QtWidgets.QPushButton("Abrir carpeta")
+        self.open_folder_button.setCursor(QtCore.Qt.PointingHandCursor)
+        self.open_folder_button.setStyleSheet(self.folder_button.styleSheet())
+        self.open_folder_button.clicked.connect(self.open_download_folder)
+        tools_layout.addWidget(self.open_folder_button)
+        tools_layout.addSpacing(15)
         tools_layout.addWidget(self.folder_button)
         tools_layout.addSpacing(15)
         tools_layout.addWidget(self.update_button)
@@ -574,6 +595,46 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
             self._on_search_feedback_timeout)
 
         self.refresh_cache_size_label()
+        self._prefill_from_clipboard()
+
+    def _prefill_from_clipboard(self):
+        text = QtWidgets.QApplication.clipboard().text().strip()
+        if self.controller.is_youtube_url(text):
+            self.search_entry.setText(text)
+            self.search_entry.selectAll()
+
+    def _download_path(self):
+        """Carpeta elegida o, si no hay, Descargas de Windows."""
+        return (self.controller.get_default_download_path()
+                or QtCore.QStandardPaths.writableLocation(
+                    QtCore.QStandardPaths.DownloadLocation))
+
+    def open_download_folder(self):
+        QtGui.QDesktopServices.openUrl(
+            QtCore.QUrl.fromLocalFile(self._download_path()))
+
+    def _on_search_entry_return(self):
+        if self.controller.is_direct_video_url(self.search_entry.text()):
+            self.quick_download()
+        else:
+            self.search_thread()
+
+    def quick_download(self):
+        """Descarga la URL pegada sin pasar por búsqueda ni resultados."""
+        if not self.quick_button.isEnabled():
+            return
+        url = self.search_entry.text().strip()
+        if not self.controller.is_direct_video_url(url):
+            QtWidgets.QMessageBox.information(
+                self, "Descargar URL",
+                "Pegue la URL de un video en «General». Para playlists use Buscar.")
+            return
+        self._append_queue_row(self.controller.add_url_to_download_queue(
+            url, self._selected_format()))
+        self.download_thread()
+
+    def _selected_format(self):
+        return 'mp4' if self.mp4_radio.isChecked() else 'mp3'
 
     @staticmethod
     def _source_label(source: str):
@@ -873,7 +934,8 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         h.addStretch()
         h.addWidget(bar)
 
-        item.setSizeHint(widget.sizeHint())
+        # El padding de QListWidget::item (8 px por lado) se resta del widget.
+        item.setSizeHint(widget.sizeHint() + QtCore.QSize(0, 18))
         return item, widget, bar
 
     def add_song(self, item=None):
@@ -882,22 +944,28 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(
                 self, "Error", "Seleccione una canción de los resultados.")
             return
-        fmt = 'mp3' if self.mp3_radio.isChecked() else 'mp4'
+        fmt = self._selected_format()
         try:
             queue_item = self.controller.add_result_to_download_queue(idx, fmt)
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Error", str(e))
             return
 
-        display = queue_item['display']
-        item, widget, bar = self._create_queue_item_widget(display)
+        self._append_queue_row(queue_item)
+
+    def _append_queue_row(self, queue_item):
+        item, widget, bar = self._create_queue_item_widget(queue_item['display'])
         self.downloads_list.addItem(item)
         self.downloads_list.setItemWidget(item, widget)
         self.download_item_widgets.append((item, widget))
         self.download_item_bars.append(bar)
 
     def remove_song(self, item=None):
-        idx = self.downloads_list.currentRow()
+        # El doble clic llega aunque los botones estén deshabilitados.
+        if self.remove_button.isEnabled():
+            self._remove_queue_row(self.downloads_list.currentRow())
+
+    def _remove_queue_row(self, idx):
         if idx >= 0:
             self.downloads_list.takeItem(idx)
             self.controller.remove_from_download_queue(idx)
@@ -922,24 +990,21 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         self.download_item_bars.clear()
 
     def select_all_results(self):
-        fmt = 'mp3' if self.mp3_radio.isChecked() else 'mp4'
+        fmt = self._selected_format()
         added_items = self.controller.add_all_results_to_download_queue(fmt)
         for queue_item in added_items:
-            display = queue_item['display']
-            item, widget, bar = self._create_queue_item_widget(display)
-            self.downloads_list.addItem(item)
-            self.downloads_list.setItemWidget(item, widget)
-            self.download_item_widgets.append((item, widget))
-            self.download_item_bars.append(bar)
+            self._append_queue_row(queue_item)
 
     def download_thread(self):
+        # Lo ya descargado sale de la cola al iniciar la siguiente descarga.
+        for idx in reversed(range(self.downloads_list.count())):
+            if self.downloads_list.item(idx).data(QtCore.Qt.UserRole):
+                self._remove_queue_row(idx)
         if self.controller.get_download_queue_size() == 0:
             QtWidgets.QMessageBox.information(
                 self, "Info", "No hay canciones para descargar.")
             return
-        save_path = self.controller.get_default_download_path() or self.choose_download_folder()
-        if not save_path:
-            return
+        save_path = self._download_path()
 
         self._set_queue_controls_enabled(False)
         self.download_worker = DownloadWorker(
@@ -970,7 +1035,7 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
     def choose_download_folder(self):
         """Elige y recuerda la carpeta de descarga. Devuelve '' si se cancela."""
         path = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Carpeta de descarga", self.controller.get_default_download_path())
+            self, "Carpeta de descarga", self._download_path())
         if path:
             self.controller.set_default_download_path(path)
             self.folder_button.setToolTip(path)
@@ -980,7 +1045,8 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
         # Mutar la cola durante la descarga desfasa los índices de progreso.
         for button in (self.download_button, self.remove_button,
                        self.clear_selected_button, self.add_button,
-                       self.select_all_button, self.folder_button):
+                       self.select_all_button, self.folder_button,
+                       self.quick_button):
             button.setEnabled(enabled)
 
     def on_progress(self, info):
@@ -1014,6 +1080,11 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
     def on_file_progress(self, idx, info):
         # Update the specific per-item progress bar using info dict
         try:
+            real_title = (info.get('info_dict') or {}).get('title')
+            if real_title and idx < len(self.download_item_widgets):
+                label = self.download_item_widgets[idx][1].findChild(QtWidgets.QLabel)
+                if "://" in label.text():  # descarga directa: solo se conocía la URL
+                    label.setText(f"{label.text().split(' ')[0]} {real_title}")
             status = info.get('status')
             if status == 'downloading':
                 total = info.get('total_bytes') or info.get(
@@ -1043,6 +1114,7 @@ class MusicDownloaderView(QtWidgets.QMainWindow):
                 bar = self.download_item_bars[idx]
                 if ok:
                     bar.setValue(100)
+                    self.downloads_list.item(idx).setData(QtCore.Qt.UserRole, True)
                 else:
                     bar.setFormat("Error")
         except Exception:

@@ -32,7 +32,13 @@ class SearchUseCaseService:
 
     @staticmethod
     def _is_youtube_url(query: str):
-        return query.startswith("https://youtu.be/") or query.startswith("https://www.youtube.com/")
+        try:
+            parts = urlsplit(query)
+            return parts.scheme in ("http", "https") and parts.hostname in (
+                "youtu.be", "youtube.com", "www.youtube.com",
+                "m.youtube.com", "music.youtube.com")
+        except ValueError:
+            return False
 
     @staticmethod
     def _remove_list_parameter_if_present(query: str):

@@ -7,7 +7,9 @@ Aplicación de escritorio (PySide6/Qt) para buscar y descargar música (MP3) y v
 ```
 Media-Downloader
 ├── MediaDownloader.py              # Punto de entrada (QApplication + wiring MVC)
-├── requirements.txt
+├── requirements.txt               # requirements-dev.txt agrega pytest y PyInstaller
+├── assets/icon.ico
+├── scripts/                       # Build portable, zip e instalador
 ├── config/
 │   └── app_config.json             # Preferencias (filtros, carpeta de descarga)
 ├── secret/
@@ -16,6 +18,8 @@ Media-Downloader
 │   ├── controller.py               # Orquesta búsqueda, cola y descargas paralelas
 │   ├── model.py                    # Entidades Song + repositorio en memoria (MediaManager)
 │   ├── view_pyside.py              # Interfaz Qt y workers en QThread
+│   ├── runtime.py                  # Rutas, FFmpeg/Deno incluidos y actualización de yt-dlp
+│   ├── version.py                  # Versión (título y nombre del zip)
 │   ├── services/
 │   │   ├── media_providers.py      # yt-dlp (YouTube) y spotipy (Spotify)
 │   │   ├── search_use_cases.py     # Búsqueda, deduplicación y caché
@@ -29,37 +33,54 @@ Media-Downloader
 ## Características
 
 - Búsqueda por texto, URL de video o playlist de YouTube; Spotify opcional
-- Descarga MP3 (con tags ID3 y carátula embebida) o MP4
+- Descarga directa: pegar la URL y Enter, sin buscar
+- Descarga MP3 (con tags ID3 y carátula embebida) o MP4 (H.264 + AAC, hasta 1080p en YouTube)
 - Descargas paralelas (máx. 5) con progreso por archivo y cancelación al cerrar
 - Carpeta de descarga predeterminada recordada entre sesiones
-- Actualización de yt-dlp desde la app (solo en modo script)
+- Actualización de yt-dlp desde la app, también en la versión instalada
 
 ## Requisitos
 
-- Python 3.10+
-- **FFmpeg en el PATH** — necesario para MP3 y para unir video+audio en MP4
+- Para usar el programa instalado: ninguno (FFmpeg y Deno vienen incluidos)
+- Para desarrollar o generar el instalador: Python 3.11+
 
 ## Instalación
 
+1. Descomprimir `MediaDownloader-VX.Y.Z.zip`.
+2. Doble clic en `Instalar.bat`. No pide permisos de administrador: copia el programa a
+   `%LOCALAPPDATA%\Programs\MediaDownloader`, crea accesos directos en el Escritorio y el
+   menú Inicio, y lo abre.
+
+Para actualizar, repetir con el zip nuevo (con el programa cerrado). Las preferencias se guardan
+en `%LOCALAPPDATA%\MediaDownloader` y se conservan. Para desinstalar, borrar esas dos carpetas y
+los accesos directos.
+
+### Generar el instalador
+
+Cambiar `VERSION` en `src/version.py` y ejecutar `scripts\build_portable.bat`. Crea el `.venv` si
+hace falta y deja `dist\MediaDownloader\` y el zip.
+
+### Desde el código
+
 ```
-git clone <repository-url>
-cd Media-Downloader
 pip install -r requirements.txt
+python MediaDownloader.py
 ```
 
 ## Uso
 
-```
-python MediaDownloader.py
-```
+**Rápido:** copiar la URL de YouTube, abrir el programa (la pega solo), elegir MP3 o MP4 y Enter.
+El formato elegido se recuerda.
 
-1. La ventana abre directamente. Spotify está desactivado por defecto; al marcar el filtro **Spotify** se piden las claves si no existen en `secret/spotify_secrets.txt`.
-2. Busque, agregue resultados a la cola y pulse **Descargar**. La primera vez se pide la carpeta; luego se reutiliza (cambiable con **Carpeta de descarga…**).
+**Si una descarga de YouTube falla:** pulsar **Actualizar yt-dlp** y reabrir el programa.
+
+1. La ventana abre directamente. Spotify está desactivado por defecto; al marcar el filtro **Spotify** se piden las claves si no están guardadas.
+2. Busque, agregue resultados a la cola y pulse **Descargar**. Se guarda en Descargas, salvo que se elija otra con **Carpeta de descarga…**.
 
 ## Tests
 
 ```
-pip install pytest
+pip install -r requirements-dev.txt
 pytest
 ```
 

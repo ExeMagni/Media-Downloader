@@ -12,6 +12,7 @@ class ConfigService:
         "enable_spotify": False,
         "enable_cover": False,
         "default_download_path": "",
+        "format": "mp3",
     }
 
     def __init__(self, config_file: str = None, secrets_file: str = None):
